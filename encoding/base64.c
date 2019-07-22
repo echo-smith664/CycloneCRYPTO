@@ -31,7 +31,7 @@
  * for more details
  *
  * @author Oryx Embedded SARL (www.oryx-embedded.com)
- * @version 1.9.2
+ * @version 1.9.4
  **/
 
 //Switch to the appropriate trace level
@@ -75,8 +75,8 @@ static const uint8_t base64DecTable[128] =
  * @param[out] outputLen Length of the encoded string (optional parameter)
  **/
 
-void base64Encode(const void *input, size_t inputLen,
-   char_t *output, size_t *outputLen)
+void base64Encode(const void *input, size_t inputLen, char_t *output,
+   size_t *outputLen)
 {
    size_t n;
    uint8_t a;
@@ -112,7 +112,9 @@ void base64Encode(const void *input, size_t inputLen,
 
       //Length of the encoded string (excluding the terminating NULL)
       if(outputLen != NULL)
+      {
          *outputLen = n * 4 + 4;
+      }
    }
    else if(inputLen == (n * 3 + 2))
    {
@@ -135,7 +137,9 @@ void base64Encode(const void *input, size_t inputLen,
 
       //Length of the encoded string (excluding the terminating NULL)
       if(outputLen != NULL)
+      {
          *outputLen = n * 4 + 4;
+      }
    }
    else
    {
@@ -149,7 +153,9 @@ void base64Encode(const void *input, size_t inputLen,
 
       //Length of the encoded string (excluding the terminating NULL)
       if(outputLen != NULL)
+      {
          *outputLen = n * 4;
+      }
    }
 
    //If the output parameter is NULL, then the function calculates the
@@ -185,12 +191,13 @@ void base64Encode(const void *input, size_t inputLen,
  * @return Error code
  **/
 
-error_t base64Decode(const char_t *input, size_t inputLen,
-   void *output, size_t *outputLen)
+error_t base64Decode(const char_t *input, size_t inputLen, void *output,
+   size_t *outputLen)
 {
-   size_t i;
-   size_t j;
+   error_t error;
    uint32_t value;
+   size_t i;
+   size_t n;
    uint8_t *p;
 
    //Check parameters
@@ -199,84 +206,85 @@ error_t base64Decode(const char_t *input, size_t inputLen,
    if(outputLen == NULL)
       return ERROR_INVALID_PARAMETER;
 
-   //Point to the buffer where to write the decoded data
-   p = (uint8_t *) output;
-   //Length of the decoded data
-   i = 0;
-
    //The length of the string to decode must be a multiple of 4
    if((inputLen % 4) != 0)
       return ERROR_INVALID_LENGTH;
 
+   //Initialize status code
+   error = NO_ERROR;
+
+   //Point to the buffer where to write the decoded data
+   p = (uint8_t *) output;
+
+   //Initialize variables
+   value = 0;
+   n = 0;
+
    //Process the Base64-encoded string
-   while(inputLen >= 4)
+   for(i = 0; i < inputLen && !error; i++)
    {
-      //Divide the input stream into blocks of 4 characters
-      for(value = 0, j = 0; j < 4; j++)
+      //Check the value of the current character
+      if((inputLen - i) == 2 && input[i] == '=' && input[i + 1] == '=')
       {
          //The "==" sequence indicates that the last block contains only 1 byte
-         if(inputLen == 2 && input[0] == '=' && input[1] == '=')
+         if(p != NULL)
          {
             //Decode the last byte
-            if(p != NULL)
-               p[i] = (value >> 4) & 0xFF;
-
-            //Return the length of the decoded data
-            *outputLen = i + 1;
-
-            //Decoding is now complete
-            return NO_ERROR;
+            p[n] = (value >> 4) & 0xFF;
          }
+
+         //Adjust the length of the decoded data
+         n++;
+         //Skip trailing pad characters
+         i++;
+      }
+      else if((inputLen - i) == 1 && input[i] == '=')
+      {
          //The "=" sequence indicates that the last block contains only 2 bytes
-         else if(inputLen == 1 && input[0] == '=')
+         if(p != NULL)
          {
             //Decode the last two bytes
+            p[n] = (value >> 10) & 0xFF;
+            p[n + 1] = (value >> 2) & 0xFF;
+         }
+
+         //Adjust the length of the decoded data
+         n += 2;
+      }
+      else if(input[i] > 127 || base64DecTable[input[i]] > 63)
+      {
+         //The current character does not belong to the Base64 character set
+         error = ERROR_INVALID_CHARACTER;
+      }
+      else
+      {
+         //Decode the current character
+         value = (value << 6) | base64DecTable[input[i]];
+
+         //Divide the input stream into blocks of 4 characters
+         if((i % 4) == 3)
+         {
+            //Map each 4-character block to 3 bytes
             if(p != NULL)
             {
-               p[i] = (value >> 10) & 0xFF;
-               p[i + 1] = (value >> 2) & 0xFF;
+               p[n] = (value >> 16) & 0xFF;
+               p[n + 1] = (value >> 8) & 0xFF;
+               p[n + 2] = value  & 0xFF;
             }
 
-            //Return the length of the decoded data
-            *outputLen = i + 2;
-
-            //Decoding is now complete
-            return NO_ERROR;
+            //Adjust the length of the decoded data
+            n += 3;
+            //Decode next block
+            value = 0;
          }
-
-         //Ensure the current character belongs to the Base64 character set
-         if(((uint8_t) *input) > 127 || base64DecTable[(uint8_t) *input] > 63)
-         {
-            //Decoding failed
-            return ERROR_INVALID_CHARACTER;
-         }
-
-         //Decode the current character
-         value = (value << 6) | base64DecTable[(uint8_t) *input];
-
-         //Point to the next character to decode
-         input++;
-         //Remaining bytes to process
-         inputLen--;
       }
-
-      //Map each 4-character block to 3 bytes
-      if(p != NULL)
-      {
-         p[i] = (value >> 16) & 0xFF;
-         p[i + 1] = (value >> 8) & 0xFF;
-         p[i + 2] = value  & 0xFF;
-      }
-
-      //Next block
-      i += 3;
    }
 
-   //Return the length of the decoded data
-   *outputLen = i;
+   //Total number of bytes that have been written
+   *outputLen = n;
 
-   //Decoding is now complete
-   return NO_ERROR;
+   //Return status code
+   return error;
 }
 
 #endif
